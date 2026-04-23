@@ -7584,9 +7584,9 @@
             window.addEventListener('resize', positionDeleteConfirmDialog);
             window.addEventListener('scroll', positionDeleteConfirmDialog, true);
             
-            const songs = [];
-            const actualCurve = [];
-            const idealCurve = [];
+            const songs = {{ sorted_json|safe }};
+            const actualCurve = {{ actual_curve_json|safe }};
+            const idealCurve = {{ ideal_curve_json|safe }};
             
             if (songs && songs.length > 0) {
                 document.getElementById('empty-state').style.display = 'none';
