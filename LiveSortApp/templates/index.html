@@ -7489,11 +7489,172 @@
             renderUI(newSongs, actualCurve, idealCurve, true);
         }
 
+        function initPlaylistEventDelegation() {
+            const container = document.getElementById('playlist-container');
+            if (!container) return;
+
+            container.addEventListener('click', (e) => {
+                if (Date.now() < suppressTrackClickUntil) return;
+                
+                const trackEl = e.target.closest('.track-item');
+                if (!trackEl) return;
+                
+                const deleteBtn = e.target.closest('.delete-track-btn');
+                if (deleteBtn) {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    const filename = trackEl.dataset.filename;
+                    if (filename) {
+                        requestDeleteTrack(e, filename);
+                    }
+                    return;
+                }
+                
+                const dragHandle = e.target.closest('.drag-handle');
+                if (dragHandle) {
+                    e.stopPropagation();
+                    return;
+                }
+                
+                const filename = trackEl.dataset.filename;
+                if (filename) {
+                    playTrack(filename, trackEl.querySelector('.track-title')?.textContent || filename, trackEl);
+                }
+            });
+
+            container.addEventListener('mousedown', (e) => {
+                const dragHandle = e.target.closest('.drag-handle');
+                if (!dragHandle) return;
+                
+                const trackEl = dragHandle.closest('.track-item');
+                if (!trackEl) return;
+                
+                e.stopPropagation();
+                dragArmFilename = trackEl.dataset.filename || '';
+                dragArmUntilMs = Date.now() + 1200;
+            });
+
+            container.addEventListener('touchstart', (e) => {
+                const dragHandle = e.target.closest('.drag-handle');
+                if (!dragHandle) return;
+                
+                const trackEl = dragHandle.closest('.track-item');
+                if (!trackEl) return;
+                
+                dragArmFilename = trackEl.dataset.filename || '';
+                dragArmUntilMs = Date.now() + 1200;
+            }, { passive: true });
+
+            container.addEventListener('dragstart', (e) => {
+                if (analysisInFlight) {
+                    e.preventDefault();
+                    return;
+                }
+                
+                const trackEl = e.target.closest('.track-item');
+                if (!trackEl) {
+                    e.preventDefault();
+                    return;
+                }
+                
+                const isArmed = dragArmFilename === (trackEl.dataset.filename || '') && Date.now() <= dragArmUntilMs;
+                dragArmFilename = '';
+                dragArmUntilMs = 0;
+                
+                if (!isArmed) {
+                    e.preventDefault();
+                    return;
+                }
+                
+                activeDragFilename = trackEl.dataset.filename || '';
+                trackEl.classList.add('dragging');
+                if (e.dataTransfer) {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', activeDragFilename);
+                }
+            });
+
+            container.addEventListener('dragend', (e) => {
+                suppressTrackClickUntil = Date.now() + 120;
+                activeDragFilename = '';
+                dragArmFilename = '';
+                dragArmUntilMs = 0;
+                dragPointerClientY = 0;
+                
+                const container = document.getElementById('playlist-container');
+                if (container) {
+                    Array.from(container.children).forEach(row => {
+                        row.classList.remove('dragging');
+                        row.classList.remove('drag-over');
+                        delete row.dataset.dropPosition;
+                    });
+                }
+            });
+        }
+
+        function createTrackElement(song, idx, currentPlayingFilename) {
+            const trackDiv = document.createElement('div');
+            trackDiv.className = 'track-item py-4 flex items-center justify-between group';
+            trackDiv.dataset.filename = song.filename;
+            trackDiv.draggable = true;
+            
+            const trackNum = String(idx + 1).padStart(2, '0');
+            const durationLabel = formatTrackDuration(song);
+            const bpmLabel = formatTrackBpm(song);
+            const energyLabel = formatTrackEnergy(song);
+            const coverSrc = resolveSongCoverSrc(song);
+            
+            trackDiv.innerHTML = `
+                <div class="track-row-main flex items-center justify-between w-full gap-4">
+                    <div class="track-left-stack flex-1 flex items-center gap-3 overflow-hidden">
+                        <div class="flex items-center gap-3 shrink-0">
+                            <span class="drag-handle sans-text text-[10px] text-gray-400 uppercase tracking-widest" title="Drag to reorder">
+                                <span class="lang-en">Drag</span><span class="lang-zh">拖拽</span>
+                                <span class="drag-handle-mark" aria-hidden="true">⋮⋮</span>
+                            </span>
+                            <span data-track-order class="sans-text text-xs text-gray-400 w-8 text-right">${trackNum}</span>
+                        </div>
+                        <div class="w-10 h-10 shrink-0 bg-gray-100 dark:bg-gray-800 rounded shadow-sm flex items-center justify-center overflow-hidden relative border border-gray-200 dark:border-gray-700">
+                            <img src="${coverSrc}" class="w-full h-full object-cover${coverSrc ? '' : ' hidden'}" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex'" alt="Cover" />
+                            <div class="w-full h-full items-center justify-center bg-gray-50 dark:bg-gray-900 hidden" style="display:none;">
+                                <svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3"></path></svg>
+                            </div>
+                        </div>
+                        <span class="track-title text-xl md:text-2xl flex-1 truncate pr-2">${song.name}</span>
+                    </div>
+                    <div class="track-right-metrics shrink-0 flex items-center gap-4 sans-text text-gray-400">
+                        <span class="track-metric hidden sm:flex">
+                            <span class="track-metric-label"><span class="lang-en">Time</span><span class="lang-zh">时长</span></span>
+                            <span class="track-metric-value">${durationLabel}</span>
+                        </span>
+                        <span class="track-metric">
+                            <span class="track-metric-label">BPM</span>
+                            <span class="track-metric-value">${bpmLabel}</span>
+                        </span>
+                        <span class="track-metric">
+                            <span class="track-metric-label"><span class="lang-en">Energy</span><span class="lang-zh">能量</span></span>
+                            <span class="track-metric-value">${energyLabel}</span>
+                        </span>
+                        <button type="button" class="delete-track-btn ml-2" title="${document.body.classList.contains('zh-mode') ? '移出歌单' : 'Remove track'}" aria-label="${document.body.classList.contains('zh-mode') ? '移出歌单' : 'Remove track'}">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                        </button>
+                    </div>
+                </div>
+            `;
+            
+            if (currentPlayingFilename && song.filename === currentPlayingFilename) {
+                trackDiv.classList.add('playing');
+            }
+            
+            return trackDiv;
+        }
+
         // Render UI
         window.onload = function() {
             initChart();
             syncExportSelectUi();
             syncExportAutomixState();
+            initPlaylistEventDelegation();
             document.addEventListener('click', (event) => {
                 if (!event.target.closest('.export-select-wrap')) {
                     closeAllExportSelectMenus();
@@ -7600,90 +7761,29 @@
             const dedupedSongs = dedupeSongsForDisplay(sourceSongs);
             window.playlistSongs = [...dedupedSongs];
             const playlistContainer = document.getElementById('playlist-container');
-            playlistContainer.innerHTML = '';
-            let matchedCurrentTrackElement = null;
             
+            let matchedCurrentTrackElement = null;
             let totalBpm = 0;
             let totalEnergy = 0;
-
-            window.playlistSongs.forEach((song, idx) => {
-                if(!song) return;
+            
+            const fragment = document.createDocumentFragment();
+            
+            for (let idx = 0; idx < window.playlistSongs.length; idx++) {
+                const song = window.playlistSongs[idx];
+                if (!song) continue;
                 
                 totalBpm += song.bpm || 0;
                 totalEnergy += song.energy || 0;
-
-                const trackDiv = document.createElement('div');
-                trackDiv.className = 'track-item py-4 flex items-center justify-between group';
-                trackDiv.dataset.filename = song.filename; // Store filename for animation tracking
-                const trackNum = String(idx+1).padStart(2, '0');
-                const durationLabel = formatTrackDuration(song);
-                const bpmLabel = formatTrackBpm(song);
-                const energyLabel = formatTrackEnergy(song);
                 
-                trackDiv.onclick = () => {
-                    if (Date.now() < suppressTrackClickUntil) return;
-                    playTrack(song.filename, song.name, trackDiv);
-                };
-
-                trackDiv.innerHTML = `
-                    <div class="track-row-main flex items-center justify-between w-full gap-4">
-                        <div class="track-left-stack flex-1 flex items-center gap-3 overflow-hidden">
-                            <div class="flex items-center gap-3 shrink-0">
-                                <span class="drag-handle sans-text text-[10px] text-gray-400 uppercase tracking-widest" title="Drag to reorder">
-                                    <span class="lang-en">Drag</span><span class="lang-zh">拖拽</span>
-                                    <span class="drag-handle-mark" aria-hidden="true">⋮⋮</span>
-                                </span>
-                                <span data-track-order class="sans-text text-xs text-gray-400 w-8 text-right">${trackNum}</span>
-                            </div>
-                            <div class="w-10 h-10 shrink-0 bg-gray-100 dark:bg-gray-800 rounded shadow-sm flex items-center justify-center overflow-hidden relative border border-gray-200 dark:border-gray-700">
-                                <img src="${resolveSongCoverSrc(song)}" class="w-full h-full object-cover${resolveSongCoverSrc(song) ? '' : ' hidden'}" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex'" alt="Cover" />
-                                <div class="w-full h-full items-center justify-center bg-gray-50 dark:bg-gray-900 hidden" style="display:none;">
-                                    <svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3"></path></svg>
-                                </div>
-                            </div>
-                            <span class="track-title text-xl md:text-2xl flex-1 truncate pr-2">${song.name}</span>
-                        </div>
-                        <div class="track-right-metrics shrink-0 flex items-center gap-4 sans-text text-gray-400">
-                            <span class="track-metric hidden sm:flex">
-                                <span class="track-metric-label"><span class="lang-en">Time</span><span class="lang-zh">时长</span></span>
-                                <span class="track-metric-value">${durationLabel}</span>
-                            </span>
-                            <span class="track-metric">
-                                <span class="track-metric-label">BPM</span>
-                                <span class="track-metric-value">${bpmLabel}</span>
-                            </span>
-                            <span class="track-metric">
-                                <span class="track-metric-label"><span class="lang-en">Energy</span><span class="lang-zh">能量</span></span>
-                                <span class="track-metric-value">${energyLabel}</span>
-                            </span>
-                            <button type="button" class="delete-track-btn ml-2" title="${document.body.classList.contains('zh-mode') ? '移出歌单' : 'Remove track'}" aria-label="${document.body.classList.contains('zh-mode') ? '移出歌单' : 'Remove track'}">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
-                            </button>
-                        </div>
-                    </div>
-                `;
-                const handleEl = trackDiv.querySelector('.drag-handle');
-                if (handleEl) {
-                    const armDragFromHandle = (e) => {
-                        e.stopPropagation();
-                        dragArmFilename = song.filename || '';
-                        dragArmUntilMs = Date.now() + 1200;
-                    };
-                    handleEl.addEventListener('mousedown', armDragFromHandle);
-                    handleEl.addEventListener('touchstart', armDragFromHandle, { passive: true });
-                    handleEl.addEventListener('click', (e) => e.stopPropagation());
-                }
-                if (currentPlayingFilename && song.filename === currentPlayingFilename) {
-                    trackDiv.classList.add('playing');
+                const trackDiv = createTrackElement(song, idx, currentPlayingFilename);
+                if (trackDiv.classList.contains('playing')) {
                     matchedCurrentTrackElement = trackDiv;
                 }
-                const deleteBtn = trackDiv.querySelector('.delete-track-btn');
-                if (deleteBtn) {
-                    deleteBtn.addEventListener('click', (event) => requestDeleteTrack(event, song.filename));
-                }
-                attachTrackDragHandlers(trackDiv, playlistContainer);
-                playlistContainer.appendChild(trackDiv);
-            });
+                fragment.appendChild(trackDiv);
+            }
+            
+            playlistContainer.innerHTML = '';
+            playlistContainer.appendChild(fragment);
             currentTrackElement = matchedCurrentTrackElement;
 
             if(window.playlistSongs.length > 0 && updateChart) {
@@ -7712,9 +7812,7 @@
                 }
             }
             
-            // Re-evaluate lang classes for dynamically added elements
             if(document.body.classList.contains('zh-mode')) {
-                // The CSS handles display naturally, no JS update needed for simple display:none
             }
         }
     </script>
